@@ -126,7 +126,7 @@ async function ask(history) {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + S.key },
     body: JSON.stringify({
-      model: $("modelPick").value.replace(/^[^/]+\//, "").replace("deepseek-ai/", "deepseek-ai/"),
+      model: $("modelPick").value,
       messages: [{ role: "system", content: systemPrompt() }].concat(history),
       temperature: 0.4, stream: true
     })
@@ -168,7 +168,7 @@ $("composer").onsubmit = async (e) => {
 
   const bubble = addMsg("assistant", "");
   bubble.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>';
-  let out = "";
+  let out = "", think = "";
   try {
     const reader = await ask(cur.msgs.slice(-20).map((m) => ({ role: m.role, content: m.content })));
     const dec = new TextDecoder();
@@ -186,11 +186,15 @@ $("composer").onsubmit = async (e) => {
         if (d === "[DONE]") continue;
         try {
           const j = JSON.parse(d);
-          const piece = j.choices?.[0]?.delta?.content || "";
-          if (piece) { out += piece; bubble.innerHTML = fmt(out); scrollDown(); }
+          const dl = j.choices?.[0]?.delta || {};
+          if (dl.content) { out += dl.content; }
+          else if (dl.reasoning_content) { think += dl.reasoning_content; }
+          const shown = out || (think ? "Thinking: " + think.slice(-220) : "");
+          if (shown) { bubble.innerHTML = fmt(shown); scrollDown(); }
         } catch (_) {}
       }
     }
+    if (!out && think) out = think;
     if (!out) out = "(no reply came back)";
     bubble.innerHTML = fmt(out);
   } catch (err) {
