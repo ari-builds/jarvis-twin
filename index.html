@@ -68,6 +68,10 @@ main{flex:1;display:flex;flex-direction:column;min-width:0}
       <option value="openai/gpt-5">
       <option value="google/gemini-2.5-flash">
     </datalist>
+    <select id="prov" style="background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit;font-size:13px">
+      <option value="b44">Jarvis (Base44)</option>
+      <option value="or">Twin (OpenRouter)</option>
+    </select>
     <button class="btn ghost" id="keys">Key</button>
   </div>
   <div id="log"></div>
@@ -82,16 +86,26 @@ main{flex:1;display:flex;flex-direction:column;min-width:0}
 <div id="gate">
   <div id="card">
     <h2>Connect your key</h2>
-    <p>Paste an OpenRouter key. It is saved only in this browser, never in the repo.</p>
-    <input id="keyin" type="password" placeholder="sk-or-v1-...">
+    <p>Two keys, both saved only in this browser. Never in the repo.</p>
+    <label style="font-size:12px;color:var(--muted)">Base44 agent key (full Jarvis: tools, memory, workflows)</label>
+    <input id="k44" type="password" placeholder="from your agent's Developer / API Docs panel">
+    <label style="font-size:12px;color:var(--muted)">OpenRouter key (twin on your own credits)</label>
+    <input id="kor" type="password" placeholder="sk-or-v1-...">
     <button class="btn" id="savekey">Save and start</button>
-    <small>Get a key at openrouter.ai/keys. Your chats and brain stay in this browser until you export them.</small>
+    <small>Base44 mode talks to the real Jarvis, so anything you can do in chat you can do here. OpenRouter mode is the fallback when Base44 credits are out.</small>
   </div>
 </div>
 <script>
 const S={
-  get k(){return localStorage.getItem('jt_key')||''},
-  set k(v){localStorage.setItem('jt_key',v)},
+  get k44(){return localStorage.getItem('jt_k44')||''},
+  set k44(v){localStorage.setItem('jt_k44',v)},
+  get kor(){return localStorage.getItem('jt_kor')||''},
+  set kor(v){localStorage.setItem('jt_kor',v)},
+  get prov(){return localStorage.getItem('jt_prov')||'b44'},
+  set prov(v){localStorage.setItem('jt_prov',v)},
+  get cid(){return localStorage.getItem('jt_cid')||''},
+  set cid(v){localStorage.setItem('jt_cid',v)},
+  get k(){return this.prov==='b44'?this.k44:this.kor},
   get m(){return localStorage.getItem('jt_model')||'openrouter/auto'},
   set m(v){localStorage.setItem('jt_model',v)},
   get chats(){try{return JSON.parse(localStorage.getItem('jt_chats')||'[]')}catch(e){return[]}},
@@ -138,15 +152,20 @@ function persist(){
   S.chats=all;drawChats();
 }
 $('newc').onclick=()=>{
-  cur={id:Date.now().toString(36),title:'New chat',msgs:[]};
+  cur={id:Date.now().toString(36),title:'New chat',msgs:[]};S.cid='';
   persist();render();$('input').focus();
 };
 $('keys').onclick=()=>$('gate').classList.remove('hide');
 $('savekey').onclick=()=>{
-  const v=$('keyin').value.trim();
-  if(!v)return;
-  S.k=v;$('gate').classList.add('hide');$('status').textContent='Connected';
+  const a=$('k44').value.trim(), b=$('kor').value.trim();
+  if(a)S.k44=a;
+  if(b)S.kor=b;
+  if(!S.k44&&!S.kor)return;
+  if(!S.k44&&S.prov==='b44'){S.prov='or';$('prov').value='or'}
+  $('gate').classList.add('hide');$('status').textContent='Connected';
 };
+$('prov').value=S.prov;
+$('prov').onchange=e=>{S.prov=e.target.value;localStorage.setItem('jt_prov',e.target.value);$('status').textContent='Ready'};
 $('theme').onclick=()=>{
   const h=document.documentElement;
   h.dataset.theme=h.dataset.theme==='dark'?'light':'dark';
@@ -171,8 +190,52 @@ $('file').onchange=e=>{
 };
 $('model').value=S.m;
 $('model').onchange=e=>{S.m=e.target.value.trim()||'openrouter/auto'};
-if(!S.k)$('gate').classList.remove('hide');else $('status').textContent='Connected';
+if(!S.k44&&!S.kor)$('gate').classList.remove('hide');else $('status').textContent='Connected';
 
+
+const AGENT='6b0cb076c6f0d124bd01ce0e';
+const textOf=c=>typeof c==='string'?c:(Array.isArray(c)?c.map(x=>(x&&(x.text||x.content))||'').join(''):(c&&(c.content||c.text))||'');
+const fromMessages=a=>{
+  if(!Array.isArray(a))return'';
+  for(let i=a.length-1;i>=0;i--){const m=a[i];if(m&&m.role==='assistant'){const t=textOf(m.content||m.message||m.text);if(t)return t}}
+  return'';
+};
+function deepPick(o,d){
+  d=d||0;if(!o||d>6)return'';
+  if(typeof o==='string')return o;
+  if(Array.isArray(o)){for(let i=o.length-1;i>=0;i--){const r=deepPick(o[i],d+1);if(r)return r}return''}
+  for(const k of ['content','message','text','reply','response','assistant_message','answer','data','result']){
+    if(o[k]){const r=deepPick(o[k],d+1);if(r)return r}
+  }
+  return'';
+}
+async function askB44(text){
+  const base='https://app.base44.com/api/agents/'+AGENT;
+  const H={'Content-Type':'application/json','api_key':S.k44};
+  if(!S.cid){
+    let j={};
+    try{const r=await fetch(base+'/conversations',{headers:H});j=await r.json()}catch(e){}
+    const list=j.conversations||j.data||(Array.isArray(j)?j:[]);
+    let id=list[0]&&(list[0].id||list[0].conversation_id);
+    if(!id){
+      const c=await fetch(base+'/conversations',{method:'POST',headers:H,body:'{}'});
+      const cj=await c.json();
+      id=cj.id||cj.conversation_id||(cj.conversation&&cj.conversation.id);
+    }
+    if(!id)throw new Error('Could not open a conversation. Check the Base44 key.');
+    S.cid=id;
+  }
+  const r=await fetch(base+'/conversations/'+S.cid+'/messages',{method:'POST',headers:H,body:JSON.stringify({content:text})});
+  if(!r.ok){
+    if(r.status===404){S.cid='';throw new Error('That conversation expired. Tap New chat and resend.')}
+    throw new Error((await r.text()).slice(0,300));
+  }
+  const j=await r.json();
+  let out=fromMessages(j.messages)||fromMessages(j.data&&j.data.messages)||textOf(j.assistant_message)||textOf(j.content)||textOf(j.reply)||'';
+  if(!out){const t=deepPick(j,0);if(t&&t!==text)out=t}
+  if(!out)throw new Error('Empty reply from Jarvis: '+JSON.stringify(j).slice(0,200));
+  return out;
+}
 async function send(){
   if(busy)return;
   const text=$('input').value.trim();
@@ -193,29 +256,34 @@ async function send(){
   const body=d.querySelector('.body');
   let out='';
   try{
-    const res=await fetch('https://openrouter.ai/api/v1/chat/completions',{
-      method:'POST',
-      headers:{'Content-Type':'application/json','Authorization':'Bearer '+S.k},
-      body:JSON.stringify({model:S.m,stream:true,messages:msgs})
-    });
-    if(!res.ok){throw new Error((await res.text()).slice(0,300))}
-    const rd=res.body.getReader(),dec=new TextDecoder();
-    let buf='';
-    while(true){
-      const {done,value}=await rd.read();if(done)break;
-      buf+=dec.decode(value,{stream:true});
-      const lines=buf.split('\n');buf=lines.pop();
-      for(const line of lines){
-        const t=line.trim();if(!t.startsWith('data:'))continue;
-        const p=t.slice(5).trim();if(p==='[DONE]')continue;
-        try{
-          const j=JSON.parse(p);
-          const c=j.choices&&j.choices[0]&&j.choices[0].delta&&j.choices[0].delta.content;
-          if(c){out+=c;body.textContent=out;$('log').scrollTop=$('log').scrollHeight}
-        }catch(e){}
+    if(S.prov==='b44'){
+      out=await askB44(text);
+      body.textContent=out;
+    }else{
+      const res=await fetch('https://openrouter.ai/api/v1/chat/completions',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Authorization':'Bearer '+S.kor},
+        body:JSON.stringify({model:S.m,stream:true,messages:msgs})
+      });
+      if(!res.ok)throw new Error((await res.text()).slice(0,300));
+      const rd=res.body.getReader(),dec=new TextDecoder();
+      let buf='';
+      while(true){
+        const {done,value}=await rd.read();if(done)break;
+        buf+=dec.decode(value,{stream:true});
+        const lines=buf.split('\n');buf=lines.pop();
+        for(const line of lines){
+          const t=line.trim();if(!t.startsWith('data:'))continue;
+          const q=t.slice(5).trim();if(q==='[DONE]')continue;
+          try{
+            const j=JSON.parse(q);
+            const c=j.choices&&j.choices[0]&&j.choices[0].delta&&j.choices[0].delta.content;
+            if(c){out+=c;body.textContent=out;$('log').scrollTop=$('log').scrollHeight}
+          }catch(e){}
+        }
       }
     }
-    if(!out){out='No reply came back. Check the model name or your key.';body.textContent=out}
+    if(!out){out='No reply came back. Check the key or the model.';body.textContent=out}
     cur.msgs.push({role:'assistant',content:out});
     persist();
   }catch(err){
