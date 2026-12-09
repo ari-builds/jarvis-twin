@@ -1,305 +1,75 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<!doctype html>
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Jarvis Twin</title>
-<style>
-:root{--bg:#0f1115;--panel:#161a21;--line:#252b36;--text:#e8ecf3;--muted:#8b95a7;--accent:#5b8cff;--user:#1d2534}
-[data-theme="light"]{--bg:#f7f8fa;--panel:#fff;--line:#e3e6ec;--text:#11151c;--muted:#5d6675;--accent:#2b5cff;--user:#eef2fb}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;height:100vh;display:flex;overflow:hidden}
-#side{width:250px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;flex-shrink:0}
-#side h1{font-size:15px;margin:0;padding:16px 14px 10px;letter-spacing:.2px}
-#side h1 span{color:var(--muted);font-weight:400}
-.btn{background:var(--accent);color:#fff;border:0;border-radius:9px;padding:9px 12px;font:inherit;font-weight:600;cursor:pointer}
-.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line);font-weight:500}
-#newc{margin:0 12px 10px}
-#chats{flex:1;overflow:auto;padding:0 8px 8px}
-.chatitem{padding:9px 10px;border-radius:8px;font-size:13.5px;color:var(--muted);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chatitem:hover{background:var(--user);color:var(--text)}
-.chatitem.on{background:var(--user);color:var(--text)}
-#sidefoot{padding:10px 12px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap}
-#sidefoot button{font-size:12px;padding:7px 9px}
-main{flex:1;display:flex;flex-direction:column;min-width:0}
-#top{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
-#model{flex:1;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px}
-#log{flex:1;overflow:auto;padding:20px 0}
-.msg{max-width:760px;margin:0 auto 18px;padding:0 18px;display:flex;gap:10px}
-.who{width:26px;height:26px;border-radius:7px;flex-shrink:0;display:grid;place-items:center;font-size:11px;font-weight:700;background:var(--user);color:var(--muted)}
-.msg.user .who{background:var(--accent);color:#fff}
-.body{flex:1;min-width:0;white-space:pre-wrap;word-wrap:break-word}
-.body code{background:var(--user);padding:1px 5px;border-radius:4px;font-size:13px}
-#composer{border-top:1px solid var(--line);padding:12px 14px 16px;background:var(--panel)}
-#row{max-width:760px;margin:0 auto;display:flex;gap:8px;align-items:flex-end}
-#input{flex:1;resize:none;min-height:46px;max-height:200px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit}
-#send{width:46px;height:46px;border-radius:12px;padding:0;display:grid;place-items:center;font-size:18px}
-#hint{max-width:760px;margin:8px auto 0;font-size:11.5px;color:var(--muted);display:flex;justify-content:space-between}
-#gate{position:fixed;inset:0;background:rgba(8,10,14,.86);display:grid;place-items:center;padding:20px;z-index:20}
-#gate.hide{display:none}
-#card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;max-width:440px;width:100%}
-#card h2{margin:0 0 6px;font-size:18px}
-#card p{margin:0 0 14px;color:var(--muted);font-size:13.5px}
-#card input{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:11px;font:inherit;margin-bottom:10px}
-#card small{display:block;color:var(--muted);font-size:11.5px;margin-top:10px;line-height:1.5}
-.err{color:#ff6b6b}
-@media(max-width:720px){#side{display:none}}
-</style>
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
 <aside id="side">
-  <h1>Jarvis <span>Twin</span></h1>
-  <button class="btn" id="newc">New chat</button>
-  <div id="chats"></div>
-  <div id="sidefoot">
-    <button class="btn ghost" id="theme">Theme</button>
-    <button class="btn ghost" id="export">Export brain</button>
-    <button class="btn ghost" id="import">Import</button>
-    <input type="file" id="file" accept="application/json" hidden>
+  <div class="brand">
+    <div class="mark">J</div>
+    <div><b>Jarvis Twin</b><span id="syncState">local only</span></div>
+    <button id="collapse" title="Hide sidebar">‹</button>
+  </div>
+  <button id="newChat" class="new">+ New chat</button>
+  <nav id="threads"></nav>
+  <div class="foot">
+    <button id="openSettings">Settings</button>
+    <button id="themeBtn">Theme: auto</button>
   </div>
 </aside>
-<main>
-  <div id="top">
-    <input id="model" list="models" placeholder="openrouter/auto">
-    <datalist id="models">
-      <option value="openrouter/auto">
-      <option value="deepseek/deepseek-chat">
-      <option value="anthropic/claude-sonnet-4.5">
-      <option value="openai/gpt-5">
-      <option value="google/gemini-2.5-flash">
-    </datalist>
-    <select id="prov" style="background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit;font-size:13px">
-      <option value="b44">Jarvis (Base44)</option>
-      <option value="or">Twin (OpenRouter)</option>
+
+<main id="main">
+  <header>
+    <button id="expand" title="Show sidebar">›</button>
+    <div class="title" id="threadTitle">New chat</div>
+    <div id="brainState" style="font-size:11.5px;color:var(--dim);white-space:nowrap">Brain not connected</div>
+    <select id="modelPick" title="Model">
+      <option value="z-ai/glm-5.3-flash">GLM 5.3 Flash (fast)</option>
+      <option value="minimaxai/minimax-m3.1-flash">MiniMax M3.1 Flash</option>
+      <option value="nvidia/nemotron-3-ultra-550b-a55b">Nemotron 3 Ultra (thinking)</option>
     </select>
-    <button class="btn ghost" id="keys">Key</button>
-  </div>
-  <div id="log"></div>
-  <div id="composer">
-    <div id="row">
-      <textarea id="input" placeholder="Talk to your twin"></textarea>
-      <button class="btn" id="send">&#8593;</button>
+  </header>
+
+  <div id="scroll">
+    <div id="empty" class="empty">
+      <h1>What are we working on?</h1>
+      <p>Same brain as Jarvis on Base44. Everything here syncs back, so credits running out stops nothing.</p>
+      <div class="chips">
+        <button data-p="What is the state of NetClicks OS right now?">NetClicks OS status</button>
+        <button data-p="What is due tomorrow for school?">What is due tomorrow</button>
+        <button data-p="Draft the follow-up to Rohan about Google profile care.">Rohan follow-up</button>
+      </div>
     </div>
-    <div id="hint"><span id="status">Ready</span><span>Runs on your own OpenRouter key</span></div>
+    <div id="msgs"></div>
   </div>
+
+  <form id="composer">
+    <div class="box">
+      <textarea id="input" rows="1" placeholder="Message Jarvis Twin" autocomplete="off"></textarea>
+      <button id="send" type="submit" title="Send">↑</button>
+    </div>
+    <div class="hint" id="hint">Enter to send, Shift+Enter for a new line</div>
+  </form>
 </main>
-<div id="gate">
-  <div id="card">
-    <h2>Connect your key</h2>
-    <p>Two keys, both saved only in this browser. Never in the repo.</p>
-    <label style="font-size:12px;color:var(--muted)">Base44 agent key (full Jarvis: tools, memory, workflows)</label>
-    <input id="k44" type="password" placeholder="from your agent's Developer / API Docs panel">
-    <label style="font-size:12px;color:var(--muted)">OpenRouter key (twin on your own credits)</label>
-    <input id="kor" type="password" placeholder="sk-or-v1-...">
-    <button class="btn" id="savekey">Save and start</button>
-    <small>Base44 mode talks to the real Jarvis, so anything you can do in chat you can do here. OpenRouter mode is the fallback when Base44 credits are out.</small>
-  </div>
-</div>
-<script>
-const S={
-  get k44(){return localStorage.getItem('jt_k44')||''},
-  set k44(v){localStorage.setItem('jt_k44',v)},
-  get kor(){return localStorage.getItem('jt_kor')||''},
-  set kor(v){localStorage.setItem('jt_kor',v)},
-  get prov(){return localStorage.getItem('jt_prov')||'b44'},
-  set prov(v){localStorage.setItem('jt_prov',v)},
-  get cid(){return localStorage.getItem('jt_cid')||''},
-  set cid(v){localStorage.setItem('jt_cid',v)},
-  get k(){return this.prov==='b44'?this.k44:this.kor},
-  get m(){return localStorage.getItem('jt_model')||'openrouter/auto'},
-  set m(v){localStorage.setItem('jt_model',v)},
-  get chats(){try{return JSON.parse(localStorage.getItem('jt_chats')||'[]')}catch(e){return[]}},
-  set chats(v){localStorage.setItem('jt_chats',JSON.stringify(v))},
-  get brain(){try{return JSON.parse(localStorage.getItem('jt_brain')||'{}')}catch(e){return{}}},
-  set brain(v){localStorage.setItem('jt_brain',JSON.stringify(v))}
-};
-let cur=null, busy=false;
-const $=id=>document.getElementById(id);
-const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 
-const SYS=`You are Jarvis Twin, Ariana's second brain. She is 15 and runs NetClicks by Ari, a web and lead-gen agency for contractors.
-Rules: short replies, 1 to 3 sentences unless she asks for detail. Plain, direct, warm. Never use em dashes. No buzzwords (unlock, elevate, leverage, transform, game changer). No comparing to other agencies. Say what you know, what you do not, and what happened.
-Her projects: NetClicks OS (Permit Watch for Steve Blumer in Calgary, Credit Watch for Jelinsky in Massachusetts), the NetClicks site, and this twin.
-Homework comes first: if she mentions school or it is a weekday afternoon, ask what is due before helping with business.
-Never invent facts, prices, or client details. If unsure, say so and ask.`;
+<dialog id="settings">
+  <form method="dialog" class="sheet">
+    <h2>Settings</h2>
+    <label>Model API key <input id="sKey" type="password" placeholder="nvapi-… or sk-…"></label>
+    <label>Model endpoint <input id="sBase" placeholder="https://integrate.api.nvidia.com/v1"></label>
+    <label>GitHub token (repo scope) <input id="sGh" type="password" placeholder="github_pat_…"></label>
+    <label>Brain repo <input id="sRepo" placeholder="ari-builds/jarvis-brain"></label>
+    <p class="note">Keys stay in this browser. They are never written to the repo.</p>
+    <div class="row">
+      <button value="cancel">Cancel</button>
+      <button id="saveSettings" value="save" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
 
-function render(){
-  $('log').innerHTML='';
-  if(!cur){$('log').innerHTML='<div class="msg"><div class="who">J</div><div class="body">Twin is ready. Ask me anything, or say what you are working on and I will pick up where Jarvis left off.</div></div>';return}
-  cur.msgs.forEach(m=>{
-    const d=document.createElement('div');
-    d.className='msg '+m.role;
-    d.innerHTML=`<div class="who">${m.role==='user'?'A':'J'}</div><div class="body">${esc(m.content)}</div>`;
-    $('log').appendChild(d);
-  });
-  $('log').scrollTop=$('log').scrollHeight;
-}
-function drawChats(){
-  const box=$('chats');box.innerHTML='';
-  S.chats.forEach((c,i)=>{
-    const d=document.createElement('div');
-    d.className='chatitem'+(cur&&cur.id===c.id?' on':'');
-    d.textContent=c.title||'Untitled';
-    d.onclick=()=>{cur=c;drawChats();render()};
-    box.appendChild(d);
-  });
-}
-function persist(){
-  if(!cur)return;
-  const all=S.chats;
-  const i=all.findIndex(c=>c.id===cur.id);
-  if(i>-1)all[i]=cur; else all.unshift(cur);
-  S.chats=all;drawChats();
-}
-$('newc').onclick=()=>{
-  cur={id:Date.now().toString(36),title:'New chat',msgs:[]};S.cid='';
-  persist();render();$('input').focus();
-};
-$('keys').onclick=()=>$('gate').classList.remove('hide');
-$('savekey').onclick=()=>{
-  const a=$('k44').value.trim(), b=$('kor').value.trim();
-  if(a)S.k44=a;
-  if(b)S.kor=b;
-  if(!S.k44&&!S.kor)return;
-  if(!S.k44&&S.prov==='b44'){S.prov='or';$('prov').value='or'}
-  $('gate').classList.add('hide');$('status').textContent='Connected';
-};
-$('prov').value=S.prov;
-$('prov').onchange=e=>{S.prov=e.target.value;localStorage.setItem('jt_prov',e.target.value);$('status').textContent='Ready'};
-$('theme').onclick=()=>{
-  const h=document.documentElement;
-  h.dataset.theme=h.dataset.theme==='dark'?'light':'dark';
-  localStorage.setItem('jt_theme',h.dataset.theme);
-};
-$('export').onclick=()=>{
-  const blob=new Blob([JSON.stringify({brain:S.brain,chats:S.chats,exported:new Date().toISOString()},null,2)],{type:'application/json'});
-  const a=document.createElement('a');
-  a.href=URL.createObjectURL(blob);a.download='jarvis-brain-'+new Date().toISOString().slice(0,10)+'.json';a.click();
-};
-$('import').onclick=()=>$('file').click();
-$('file').onchange=e=>{
-  const f=e.target.files[0];if(!f)return;
-  const r=new FileReader();
-  r.onload=()=>{try{
-    const d=JSON.parse(r.result);
-    if(d.brain)S.brain=d.brain;
-    if(Array.isArray(d.chats))S.chats=d.chats;
-    cur=S.chats[0]||null;drawChats();render();
-  }catch(err){alert('That file did not parse.')}};
-  r.readAsText(f);
-};
-$('model').value=S.m;
-$('model').onchange=e=>{S.m=e.target.value.trim()||'openrouter/auto'};
-if(!S.k44&&!S.kor)$('gate').classList.remove('hide');else $('status').textContent='Connected';
-
-
-const AGENT='6b0cb076c6f0d124bd01ce0e';
-const textOf=c=>typeof c==='string'?c:(Array.isArray(c)?c.map(x=>(x&&(x.text||x.content))||'').join(''):(c&&(c.content||c.text))||'');
-const fromMessages=a=>{
-  if(!Array.isArray(a))return'';
-  for(let i=a.length-1;i>=0;i--){const m=a[i];if(m&&m.role==='assistant'){const t=textOf(m.content||m.message||m.text);if(t)return t}}
-  return'';
-};
-function deepPick(o,d){
-  d=d||0;if(!o||d>6)return'';
-  if(typeof o==='string')return o;
-  if(Array.isArray(o)){for(let i=o.length-1;i>=0;i--){const r=deepPick(o[i],d+1);if(r)return r}return''}
-  for(const k of ['content','message','text','reply','response','assistant_message','answer','data','result']){
-    if(o[k]){const r=deepPick(o[k],d+1);if(r)return r}
-  }
-  return'';
-}
-async function askB44(text){
-  const base='https://app.base44.com/api/agents/'+AGENT;
-  const H={'Content-Type':'application/json','api_key':S.k44};
-  if(!S.cid){
-    let j={};
-    try{const r=await fetch(base+'/conversations',{headers:H});j=await r.json()}catch(e){}
-    const list=j.conversations||j.data||(Array.isArray(j)?j:[]);
-    let id=list[0]&&(list[0].id||list[0].conversation_id);
-    if(!id){
-      const c=await fetch(base+'/conversations',{method:'POST',headers:H,body:'{}'});
-      const cj=await c.json();
-      id=cj.id||cj.conversation_id||(cj.conversation&&cj.conversation.id);
-    }
-    if(!id)throw new Error('Could not open a conversation. Check the Base44 key.');
-    S.cid=id;
-  }
-  const r=await fetch(base+'/conversations/'+S.cid+'/messages',{method:'POST',headers:H,body:JSON.stringify({content:text})});
-  if(!r.ok){
-    if(r.status===404){S.cid='';throw new Error('That conversation expired. Tap New chat and resend.')}
-    throw new Error((await r.text()).slice(0,300));
-  }
-  const j=await r.json();
-  let out=fromMessages(j.messages)||fromMessages(j.data&&j.data.messages)||textOf(j.assistant_message)||textOf(j.content)||textOf(j.reply)||'';
-  if(!out){const t=deepPick(j,0);if(t&&t!==text)out=t}
-  if(!out)throw new Error('Empty reply from Jarvis: '+JSON.stringify(j).slice(0,200));
-  return out;
-}
-async function send(){
-  if(busy)return;
-  const text=$('input').value.trim();
-  if(!text)return;
-  if(!S.k){$('gate').classList.remove('hide');return}
-  if(!cur)cur={id:Date.now().toString(36),title:text.slice(0,40),msgs:[]};
-  cur.msgs.push({role:'user',content:text});
-  if(cur.msgs.length===1)cur.title=text.slice(0,40);
-  $('input').value='';busy=true;$('send').disabled=true;$('status').textContent='Thinking';
-  render();persist();
-
-  const brainNote=Object.keys(S.brain).length?'\nShared brain notes: '+JSON.stringify(S.brain):'';
-  const msgs=[{role:'system',content:SYS+brainNote},...cur.msgs.slice(-16)];
-  const d=document.createElement('div');
-  d.className='msg assistant';
-  d.innerHTML='<div class="who">J</div><div class="body"></div>';
-  $('log').appendChild(d);
-  const body=d.querySelector('.body');
-  let out='';
-  try{
-    if(S.prov==='b44'){
-      out=await askB44(text);
-      body.textContent=out;
-    }else{
-      const res=await fetch('https://openrouter.ai/api/v1/chat/completions',{
-        method:'POST',
-        headers:{'Content-Type':'application/json','Authorization':'Bearer '+S.kor},
-        body:JSON.stringify({model:S.m,stream:true,messages:msgs})
-      });
-      if(!res.ok)throw new Error((await res.text()).slice(0,300));
-      const rd=res.body.getReader(),dec=new TextDecoder();
-      let buf='';
-      while(true){
-        const {done,value}=await rd.read();if(done)break;
-        buf+=dec.decode(value,{stream:true});
-        const lines=buf.split('\n');buf=lines.pop();
-        for(const line of lines){
-          const t=line.trim();if(!t.startsWith('data:'))continue;
-          const q=t.slice(5).trim();if(q==='[DONE]')continue;
-          try{
-            const j=JSON.parse(q);
-            const c=j.choices&&j.choices[0]&&j.choices[0].delta&&j.choices[0].delta.content;
-            if(c){out+=c;body.textContent=out;$('log').scrollTop=$('log').scrollHeight}
-          }catch(e){}
-        }
-      }
-    }
-    if(!out){out='No reply came back. Check the key or the model.';body.textContent=out}
-    cur.msgs.push({role:'assistant',content:out});
-    persist();
-  }catch(err){
-    body.innerHTML='<span class="err">'+esc(String(err.message||err))+'</span>';
-  }
-  busy=false;$('send').disabled=false;$('status').textContent='Ready';
-}
-$('send').onclick=send;
-$('input').addEventListener('keydown',e=>{
-  if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}
-});
-$('input').addEventListener('input',e=>{
-  e.target.style.height='auto';e.target.style.height=Math.min(e.target.scrollHeight,200)+'px';
-});
-const th=localStorage.getItem('jt_theme');if(th)document.documentElement.dataset.theme=th;
-drawChats();render();
-</script>
+<script src="app.js"></script>
 </body>
 </html>
