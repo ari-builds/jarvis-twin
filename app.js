@@ -1,9 +1,11 @@
 // Jarvis Twin: chat on Ariana's own keys, synced to the private brain repo.
 const LS = "jarvisTwin.v1";
 const DEF = { key: "", base: "https://integrate.api.nvidia.com/v1", gh: "", repo: "ari-builds/jarvis-brain", theme: "auto" };
+const BRAIN_REPO = "ari-builds/netclicks-brain";
+const BRAIN_FILES = ["AGENTS.md", "PROJECTS.md", "TASKS.md", "PLAYBOOK.md", "REFERENCES.md", "LOG.md"];
 let S = Object.assign({}, DEF, JSON.parse(localStorage.getItem(LS) || "{}"));
 let threads = JSON.parse(localStorage.getItem(LS + ".threads") || "[]");
-let cur = null, busy = false, brain = null;
+let cur = null, busy = false, brain = null, brainDocs = {};
 
 const $ = (id) => document.getElementById(id);
 const save = () => localStorage.setItem(LS, JSON.stringify(S));
@@ -105,6 +107,37 @@ async function pullBrain() {
     $("syncState").textContent = brain ? "brain synced" : "brain empty";
   } catch (e) { $("syncState").textContent = "sync error"; }
 }
+function decodeB64(b64) {
+  const bin = atob((b64 || "").replace(/\s/g, ""));
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+async function ghBrain(path) {
+  if (!S.gh) return null;
+  const url = "https://api.github.com/repos/" + BRAIN_REPO + "/contents/" + encodeURI(path);
+  const h = { Authorization: "Bearer " + S.gh, Accept: "application/vnd.github+json" };
+  const r = await fetch(url, { headers: h });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error("brain " + r.status);
+  return r.json();
+}
+async function syncBrain() {
+  if (!S.gh) { $("brainState").textContent = "Brain not connected"; return; }
+  try {
+    const res = await Promise.all(BRAIN_FILES.map((f) => ghBrain(f).catch(() => null)));
+    const docs = {};
+    BRAIN_FILES.forEach((f, i) => {
+      const r = res[i];
+      if (r && r.content) docs[f] = decodeB64(r.content).slice(0, 6000);
+    });
+    if (!Object.keys(docs).length) throw new Error("brain empty");
+    brainDocs = docs;
+    const t = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    $("brainState").textContent = "Brain synced " + t;
+  } catch (e) {
+    $("brainState").textContent = "Brain not connected";
+  }
+}
 async function syncThread(t) {
   if (!t || !t.msgs.length) return;
   await pushFile("conversations/" + t.id + ".json", { id: t.id, title: t.title, at: t.at, msgs: t.msgs }, "chat " + t.title);
@@ -114,12 +147,17 @@ async function syncThread(t) {
 /* ---------- model ---------- */
 function systemPrompt() {
   const facts = brain ? JSON.stringify(brain).slice(0, 4000) : "no brain file yet";
-  return [
+  const base = [
     "You are Jarvis Twin, Ariana's backup assistant. She is 15, runs NetClicks by Ari, and uses this when Base44 credits are out.",
     "Be brief and direct. No em dashes. No buzzwords. Never invent facts about her work.",
     "Known state of her world:",
     facts
   ].join("\n");
+  const docs = BRAIN_FILES
+    .filter((f) => brainDocs[f])
+    .map((f) => "--- " + f + " ---\n" + brainDocs[f])
+    .join("\n\n");
+  return docs ? base + "\n\nBrain files (" + BRAIN_REPO + "):\n" + docs : base;
 }
 async function ask(history) {
   const res = await fetch(S.base.replace(/\/$/, "") + "/chat/completions", {
@@ -216,7 +254,7 @@ $("saveSettings").onclick = () => {
   S.base = $("sBase").value.trim() || DEF.base;
   S.gh = $("sGh").value.trim();
   S.repo = $("sRepo").value.trim() || DEF.repo;
-  save(); pullBrain();
+  save(); pullBrain(); syncBrain();
 };
 
 /* ---------- boot ---------- */
@@ -225,5 +263,7 @@ $("saveSettings").onclick = () => {
   if (innerWidth < 760) document.body.classList.add("collapsed");
   if (!threads.length) $("newChat").click(); else openThread(threads[0].id);
   pullBrain();
+  syncBrain();
+  setInterval(syncBrain, 10 * 60 * 1000);
   if (!S.key) setTimeout(() => $("openSettings").showModal(), 700);
 })();
