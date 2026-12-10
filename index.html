@@ -16,6 +16,7 @@
   <button id="newChat" class="new">+ New chat</button>
   <nav id="threads"></nav>
   <div class="foot">
+    <button id="syncBtn">Sync now</button>
     <button id="openSettings">Settings</button>
     <button id="themeBtn">Theme: auto</button>
   </div>
@@ -27,9 +28,9 @@
     <div class="title" id="threadTitle">New chat</div>
     <div id="brainState" style="font-size:11.5px;color:var(--dim);white-space:nowrap">Brain not connected</div>
     <select id="modelPick" title="Model">
-      <option value="z-ai/glm-5.3-flash">GLM 5.3 Flash (fast)</option>
-      <option value="minimaxai/minimax-m3.1-flash">MiniMax M3.1 Flash</option>
-      <option value="nvidia/nemotron-3-ultra-550b-a55b">Nemotron 3 Ultra (thinking)</option>
+      <option value="nvidia/nemotron-3-ultra-550b-a55b">Nemotron 3 Ultra</option>
+      <option value="moonshotai/kimi-k3.1-pro">Kimi K3.1 Pro</option>
+      <option value="mistralai/mistral-large-4-1t-a52b">Mistral Large 4</option>
     </select>
   </header>
 
@@ -38,9 +39,9 @@
       <h1>What are we working on?</h1>
       <p>Same brain as Jarvis on Base44. Everything here syncs back, so credits running out stops nothing.</p>
       <div class="chips">
-        <button data-p="What is the state of NetClicks OS right now?">NetClicks OS status</button>
-        <button data-p="What is due tomorrow for school?">What is due tomorrow</button>
-        <button data-p="Draft the follow-up to Rohan about Google profile care.">Rohan follow-up</button>
+        <button data-p="What is the current state of NetClicks OS?">NetClicks OS status</button>
+        <button data-p="Draft a short weekly update for the team.">Weekly update</button>
+        <button data-p="Plan the next workday priorities from the current tasks.">Plan the day</button>
       </div>
     </div>
     <div id="msgs"></div>
@@ -62,7 +63,7 @@
     <label>Model endpoint <input id="sBase" placeholder="https://integrate.api.nvidia.com/v1"></label>
     <label>GitHub token (repo scope) <input id="sGh" type="password" placeholder="github_pat_…"></label>
     <label>Brain repo <input id="sRepo" placeholder="ari-builds/jarvis-brain"></label>
-    <p class="note">Keys stay in this browser. They are never written to the repo.</p>
+    <p class="note">Keys stay in this browser session. They are never written to the repo.</p>
     <div class="row">
       <button value="cancel">Cancel</button>
       <button id="saveSettings" value="save" class="primary">Save</button>
@@ -71,5 +72,5 @@
 </dialog>
 
 <script src="app.js"></script>
-<script src="assets/pref.js" defer></script></body>
+</body>
 </html>
