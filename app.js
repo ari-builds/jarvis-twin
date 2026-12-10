@@ -1,64 +1,146 @@
-// Jarvis Twin: chat on Ariana's own keys, synced to the private brain repo.
+// Jarvis Twin: chat on the user's model key, synced to the private brain repo.
 const LS = "jarvisTwin.v1";
-const DEF = { key: "", base: "https://integrate.api.nvidia.com/v1", gh: "", repo: "ari-builds/jarvis-brain", theme: "auto" };
-const BRAIN_REPO = "ari-builds/netclicks-brain";
-const BRAIN_FILES = ["AGENTS.md", "PROJECTS.md", "TASKS.md", "PLAYBOOK.md", "REFERENCES.md", "LOG.md"];
-let S = Object.assign({}, DEF, JSON.parse(localStorage.getItem(LS) || "{}"));
-let threads = JSON.parse(localStorage.getItem(LS + ".threads") || "[]");
+const SESSION = LS + ".session";
+const DEF = { base: "https://integrate.api.nvidia.com/v1", repo: "ari-builds/jarvis-brain", theme: "auto" };
+const BRAIN_FILES = ["README.md", "AGENTS.md", "PROJECTS.md", "TASKS.md", "LOG.md"];
+const MAX_DOC = 8000;
+const MAX_DOCS = 40000;
+let K = { key: "", gh: "" };
+try { K = Object.assign(K, JSON.parse(sessionStorage.getItem(SESSION) || "{}")); } catch (_) {}
+let old = {};
+try { old = JSON.parse(localStorage.getItem(LS) || "{}"); } catch (_) {}
+if (old.key || old.gh) {
+  K.key = old.key || K.key;
+  K.gh = old.gh || K.gh;
+  delete old.key;
+  delete old.gh;
+  try {
+    localStorage.setItem(LS, JSON.stringify(old));
+    sessionStorage.setItem(SESSION, JSON.stringify(K));
+  } catch (_) {}
+}
+let S = Object.assign({}, DEF, old);
+let threads = [];
+try { threads = JSON.parse(localStorage.getItem(LS + ".threads") || "[]"); } catch (_) {}
+if (!Array.isArray(threads)) threads = [];
 let cur = null, busy = false, brain = null, brainDocs = {};
+let lastModelCall = 0;
 
 const $ = (id) => document.getElementById(id);
 const save = () => localStorage.setItem(LS, JSON.stringify(S));
-const saveThreads = () => localStorage.setItem(LS + ".threads", JSON.stringify(threads.slice(0, 60)));
+const saveKeys = () => sessionStorage.setItem(SESSION, JSON.stringify(K));
+const saveThreads = () => localStorage.setItem(LS + ".threads", JSON.stringify(threads.slice(0, 80)));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-/* ---------- theme: light 7am-5pm, dark otherwise, manual pick holds ---------- */
+/* Theme: auto follows the device preference, manual choices are saved. */
 function applyTheme() {
-  const h = new Date().getHours();
-  const auto = h >= 7 && h < 17 ? "light" : "dark";
-  const t = S.theme === "auto" ? auto : S.theme;
-  document.documentElement.dataset.theme = t;
+  const dark = matchMedia && matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = S.theme === "auto" ? (dark ? "dark" : "light") : S.theme;
+  document.documentElement.style.colorScheme = document.documentElement.dataset.theme;
   $("themeBtn").textContent = "Theme: " + S.theme;
 }
 $("themeBtn").onclick = () => {
   S.theme = S.theme === "auto" ? "light" : S.theme === "light" ? "dark" : "auto";
-  save(); applyTheme();
+  save();
+  applyTheme();
 };
-setInterval(applyTheme, 60000);
+if (matchMedia) matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 
-/* ---------- sidebar ---------- */
+/* Sidebar and local threads. */
 function renderThreads() {
   const nav = $("threads");
   nav.innerHTML = "";
   threads.forEach((t) => {
     const b = document.createElement("button");
     b.textContent = t.title || "Untitled";
+    b.title = t.title || "Untitled";
     if (cur && cur.id === t.id) b.className = "on";
     b.onclick = () => openThread(t.id);
     nav.appendChild(b);
   });
 }
-$("newChat").onclick = () => {
+function newChat() {
   cur = { id: uid(), title: "New chat", msgs: [], at: Date.now() };
-  threads.unshift(cur); saveThreads(); renderThreads(); renderMsgs();
+  threads.unshift(cur);
+  saveThreads();
+  renderThreads();
+  renderMsgs();
+  syncBrain();
   $("input").focus();
-};
+}
+$("newChat").onclick = newChat;
 $("collapse").onclick = () => document.body.classList.add("collapsed");
 $("expand").onclick = () => document.body.classList.remove("collapsed");
 
 function openThread(id) {
   cur = threads.find((t) => t.id === id) || cur;
-  renderThreads(); renderMsgs();
+  renderThreads();
+  renderMsgs();
   if (innerWidth < 760) document.body.classList.add("collapsed");
 }
 
-/* ---------- messages ---------- */
-function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
-function fmt(s) {
-  let out = esc(s).replace(/```([\s\S]*?)```/g, (_, c) => "<pre>" + c.replace(/^\n/, "") + "</pre>");
-  out = out.replace(/`([^`\n]+)`/g, "<code>$1</code>");
-  out = out.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
-  return out;
+/* Small safe markdown renderer. Code is escaped before any markup is added. */
+function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function inlineMd(x) {
+  const codes = [];
+  x = x.replace(/`([^`\n]+)`/g, (_, c) => {
+    codes.push("<code>" + c + "</code>");
+    return "\u0001" + (codes.length - 1) + "\u0001";
+  });
+  x = x.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  x = x.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+  x = x.replace(/\*([^*\n]+)\*/g, "<i>$1</i>");
+  return x.replace(/\u0001(\d+)\u0001/g, (_, i) => codes[+i]);
+}
+function fmt(src) {
+  const fences = [];
+  let h = esc(src).replace(/```([A-Za-z0-9_+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+    fences.push({ lang: lang || "code", code: code.replace(/\n$/, "") });
+    return "\u0000" + (fences.length - 1) + "\u0000";
+  });
+  const out = [];
+  let list = 0;
+  const closeList = () => {
+    if (list) out.push(list === 1 ? "</ul>" : "</ol>");
+    list = 0;
+  };
+  h.split("\n").forEach((line) => {
+    let m;
+    if (/^\s*\u0000\d+\u0000\s*$/.test(line)) {
+      closeList();
+      out.push(line.trim());
+    } else if ((m = line.match(/^\s*###\s+(.*)$/))) {
+      closeList();
+      out.push("<h3>" + inlineMd(m[1]) + "</h3>");
+    } else if ((m = line.match(/^\s*##\s+(.*)$/))) {
+      closeList();
+      out.push("<h2>" + inlineMd(m[1]) + "</h2>");
+    } else if ((m = line.match(/^\s*#\s+(.*)$/))) {
+      closeList();
+      out.push("<h1>" + inlineMd(m[1]) + "</h1>");
+    } else if ((m = line.match(/^\s*[-*]\s+(.*)$/))) {
+      if (list !== 1) { closeList(); out.push("<ul>"); list = 1; }
+      out.push("<li>" + inlineMd(m[1]) + "</li>");
+    } else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { /* numbered list */
+      if (list !== 2) { closeList(); out.push("<ol>"); list = 2; }
+      out.push("<li>" + inlineMd(m[1]) + "</li>");
+    } else if ((m = line.match(/^\s*>\s?(.*)$/))) {
+      closeList();
+      out.push("<blockquote>" + inlineMd(m[1]) + "</blockquote>");
+    } else if (line.trim()) {
+      closeList();
+      out.push("<p>" + inlineMd(line) + "</p>");
+    } else {
+      closeList();
+    }
+  });
+  closeList();
+  return out.join("").replace(/\u0000(\d+)\u0000/g, (_, i) => {
+    const f = fences[+i];
+    return '<div class="codeblock"><div class="codebar"><span>' + esc(f.lang) + '</span><button type="button" class="copy">Copy</button></div><pre><code>' + f.code + '</code></pre></div>';
+  });
 }
 function addMsg(role, text) {
   const wrap = document.createElement("div");
@@ -81,103 +163,192 @@ function renderMsgs() {
   scrollDown();
 }
 function scrollDown() { const s = $("scroll"); s.scrollTop = s.scrollHeight; }
-
-/* ---------- brain sync ---------- */
-async function gh(path, opts = {}) {
-  if (!S.gh || !S.repo) return null;
-  const url = "https://api.github.com/repos/" + S.repo + "/contents/" + path;
-  const h = { Authorization: "Bearer " + S.gh, Accept: "application/vnd.github+json" };
-  const r = await fetch(url, Object.assign({ headers: h }, opts));
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error("brain " + r.status);
-  return r.json();
-}
-async function pushFile(path, obj, msg) {
-  if (!S.gh || !S.repo) return;
-  const cur0 = await gh(path).catch(() => null);
-  const body = { message: msg || "sync " + path, content: btoa(unescape(encodeURIComponent(JSON.stringify(obj, null, 1)))) };
-  if (cur0 && cur0.sha) body.sha = cur0.sha;
-  await gh(path, { method: "PUT", body: JSON.stringify(body) }).catch(() => null);
-}
-async function pullBrain() {
-  if (!S.gh || !S.repo) { $("syncState").textContent = "local only"; return; }
+$("msgs").addEventListener("click", async (e) => {
+  const b = e.target.closest(".copy");
+  if (!b) return;
+  const code = b.closest(".codeblock").querySelector("code");
   try {
-    const st = await gh("state.json");
-    if (st) brain = JSON.parse(decodeURIComponent(escape(atob(st.content))));
-    $("syncState").textContent = brain ? "brain synced" : "brain empty";
-  } catch (e) { $("syncState").textContent = "sync error"; }
+    await navigator.clipboard.writeText(code.textContent);
+    b.textContent = "Copied";
+  } catch (_) {
+    b.textContent = "Select code";
+  }
+  setTimeout(() => { b.textContent = "Copy"; }, 1400);
+});
+
+/* GitHub Contents API. The key is supplied by the user for this session only. */
+function ghUrl(path) {
+  const clean = path.split("/").map(encodeURIComponent).join("/");
+  return "https://api.github.com/repos/" + S.repo + "/contents/" + clean;
+}
+function encodeB64(s) {
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 32768) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+  }
+  return btoa(bin);
 }
 function decodeB64(b64) {
   const bin = atob((b64 || "").replace(/\s/g, ""));
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 }
-async function ghBrain(path) {
-  if (!S.gh) return null;
-  const url = "https://api.github.com/repos/" + BRAIN_REPO + "/contents/" + encodeURI(path);
-  const h = { Authorization: "Bearer " + S.gh, Accept: "application/vnd.github+json" };
-  const r = await fetch(url, { headers: h });
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error("brain " + r.status);
-  return r.json();
+async function gh(path, opts = {}) {
+  if (!K.gh || !S.repo) return null;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = await fetch(ghUrl(path), Object.assign({
+      headers: { Authorization: "Bearer " + K.gh, Accept: "application/vnd.github+json" },
+      signal: ctl.signal
+    }, opts));
+    if (r.status === 404) return null;
+    if (!r.ok) {
+      const err = new Error("github " + r.status);
+      err.status = r.status;
+      throw err;
+    }
+    return r.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function pushFile(path, obj, msg) {
+  if (!K.gh || !S.repo) return false;
+  const body = { message: msg || "sync " + path, content: encodeB64(JSON.stringify(obj, null, 1)) };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const current = await gh(path).catch(() => null);
+    const payload = Object.assign({}, body);
+    if (current && current.sha) payload.sha = current.sha;
+    try {
+      await gh(path, { method: "PUT", body: JSON.stringify(payload) });
+      return true;
+    } catch (e) {
+      if (e.status !== 409 || attempt === 2) throw e;
+      await sleep(1000 * (attempt + 1));
+    }
+  }
+  return false;
+}
+async function pullBrain() {
+  if (!K.gh || !S.repo) { $("syncState").textContent = "local only"; return; }
+  try {
+    const st = await gh("state.json");
+    if (st && st.content) brain = JSON.parse(decodeB64(st.content));
+    $("syncState").textContent = brain ? "brain synced" : "brain empty";
+  } catch (_) {
+    $("syncState").textContent = "sync error";
+  }
 }
 async function syncBrain() {
-  if (!S.gh) { $("brainState").textContent = "Brain not connected"; return; }
+  if (!K.gh || !S.repo) { $("brainState").textContent = "Brain not connected"; return; }
   try {
-    const res = await Promise.all(BRAIN_FILES.map((f) => ghBrain(f).catch(() => null)));
+    const res = await Promise.all(BRAIN_FILES.map((f) => gh(f).catch(() => null)));
     const docs = {};
+    let total = 0;
     BRAIN_FILES.forEach((f, i) => {
       const r = res[i];
-      if (r && r.content) docs[f] = decodeB64(r.content).slice(0, 6000);
+      if (r && r.content && total < MAX_DOCS) {
+        const text = decodeB64(r.content).slice(0, MAX_DOC);
+        docs[f] = text;
+        total += text.length;
+      }
     });
-    if (!Object.keys(docs).length) throw new Error("brain empty");
     brainDocs = docs;
-    const t = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    $("brainState").textContent = "Brain synced " + t;
-  } catch (e) {
+    $("brainState").textContent = Object.keys(docs).length ? "Brain synced " + clock() : "Brain docs not found";
+  } catch (_) {
     $("brainState").textContent = "Brain not connected";
   }
 }
-async function syncThread(t) {
-  if (!t || !t.msgs.length) return;
-  await pushFile("conversations/" + t.id + ".json", { id: t.id, title: t.title, at: t.at, msgs: t.msgs }, "chat " + t.title);
-  $("syncState").textContent = "synced " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function mergeThreads(remote) {
+  const byId = new Map(threads.map((t) => [t.id, t]));
+  remote.forEach((r) => {
+    const oldThread = byId.get(r.id);
+    if (!oldThread || r.msgs.length > oldThread.msgs.length ||
+        (r.msgs.length === oldThread.msgs.length && (r.at || 0) > (oldThread.at || 0))) {
+      byId.set(r.id, r);
+    }
+  });
+  threads = Array.from(byId.values()).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 80);
+  saveThreads();
+  if (cur) cur = threads.find((t) => t.id === cur.id) || threads[0] || null;
+  renderThreads();
+  renderMsgs();
 }
+async function pullThreads() {
+  if (!K.gh || !S.repo) return;
+  try {
+    const list = await gh("conversations");
+    if (!Array.isArray(list)) { $("syncState").textContent = "no remote chats"; return; }
+    const remote = [];
+    await Promise.all(list.filter((f) => f.type === "file" && f.name.endsWith(".json")).slice(0, 80).map(async (f) => {
+      const d = await gh("conversations/" + f.name).catch(() => null);
+      if (!d || !d.content) return;
+      try {
+        const t = JSON.parse(decodeB64(d.content));
+        if (t && t.id && Array.isArray(t.msgs)) remote.push(t);
+      } catch (_) {}
+    }));
+    mergeThreads(remote);
+    $("syncState").textContent = "synced " + clock();
+  } catch (_) {
+    $("syncState").textContent = "sync error";
+  }
+}
+async function syncThread(t) {
+  if (!t || !t.msgs.length || !K.gh) return;
+  try {
+    await pushFile("conversations/" + t.id + ".json", { id: t.id, title: t.title, at: t.at, msgs: t.msgs }, "chat " + t.title);
+    $("syncState").textContent = "synced " + clock();
+  } catch (_) {
+    $("syncState").textContent = "save failed";
+  }
+}
+$("syncBtn").onclick = async () => {
+  $("syncState").textContent = "syncing";
+  await Promise.all([pullBrain(), syncBrain(), pullThreads()]);
+};
 
-/* ---------- model ---------- */
+/* Model request with a three second gap and one backoff for a 429 response. */
 function systemPrompt() {
-  const facts = brain ? JSON.stringify(brain).slice(0, 4000) : "no brain file yet";
+  const facts = brain ? JSON.stringify(brain).slice(0, 4000) : "no brain state yet";
   const base = [
-    "You are Jarvis Twin, Ariana's backup assistant. She is 15, runs NetClicks by Ari, and uses this when Base44 credits are out.",
+    "You are Jarvis Twin, Ariana's backup assistant for NetClicks by Ari.",
+    "Use this when the Base44 assistant credits are out.",
     "Be brief and direct. No em dashes. No buzzwords. Never invent facts about her work.",
     "Known state of her world:",
     facts
   ].join("\n");
-  const docs = BRAIN_FILES
-    .filter((f) => brainDocs[f])
-    .map((f) => "--- " + f + " ---\n" + brainDocs[f])
-    .join("\n\n");
-  return docs ? base + "\n\nBrain files (" + BRAIN_REPO + "):\n" + docs : base;
+  const docs = BRAIN_FILES.filter((f) => brainDocs[f]).map((f) => "--- " + f + " ---\n" + brainDocs[f]).join("\n\n");
+  return docs ? base + "\n\nBrain files (" + S.repo + "):\n" + docs : base;
 }
 async function ask(history) {
-  const res = await fetch(S.base.replace(/\/$/, "") + "/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + S.key },
-    body: JSON.stringify({
-      model: $("modelPick").value,
-      messages: [{ role: "system", content: systemPrompt() }].concat(history),
-      temperature: 0.4, stream: true
-    })
+  const wait = Math.max(0, 3000 - (Date.now() - lastModelCall));
+  await sleep(wait);
+  lastModelCall = Date.now();
+  const body = JSON.stringify({
+    model: $("modelPick").value,
+    messages: [{ role: "system", content: systemPrompt() }].concat(history),
+    temperature: 0.4,
+    stream: true
   });
+  const opts = {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + K.key },
+    body
+  };
+  let res = await fetch(S.base.replace(/\/$/, "") + "/chat/completions", opts);
+  if (res.status === 429) {
+    await sleep(10000);
+    lastModelCall = Date.now();
+    res = await fetch(S.base.replace(/\/$/, "") + "/chat/completions", opts);
+  }
   if (!res.ok) throw new Error("model " + res.status + ": " + (await res.text()).slice(0, 160));
+  if (!res.body) throw new Error("model returned no stream");
   return res.body.getReader();
 }
-function modelName() {
-  const v = $("modelPick").value;
-  return v.startsWith("nvidia/") ? v.slice(7) : v.split("/")[1];
-}
 
-/* ---------- send ---------- */
+/* Composer and streaming response. */
 $("input").addEventListener("input", (e) => {
   e.target.style.height = "auto";
   e.target.style.height = Math.min(e.target.scrollHeight, 200) + "px";
@@ -186,24 +357,28 @@ $("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); }
 });
 document.querySelectorAll(".chips button").forEach((b) => (b.onclick = () => {
-  $("input").value = b.dataset.p; $("composer").requestSubmit();
+  $("input").value = b.dataset.p;
+  $("composer").requestSubmit();
 }));
-
 $("composer").onsubmit = async (e) => {
   e.preventDefault();
   const text = $("input").value.trim();
   if (!text || busy) return;
-  if (!cur) $("newChat").click();
-  if (!S.key) { $("openSettings").click(); return; }
-  busy = true; $("send").disabled = true;
-  $("input").value = ""; $("input").style.height = "auto";
+  if (!cur) newChat();
+  if (!K.key) { $("openSettings").click(); return; }
+  busy = true;
+  $("send").disabled = true;
+  $("input").value = "";
+  $("input").style.height = "auto";
   $("empty").style.display = "none";
   cur.msgs.push({ role: "user", content: text });
   if (cur.title === "New chat") cur.title = text.slice(0, 46);
+  cur.at = Date.now();
   addMsg("user", text);
   $("threadTitle").textContent = cur.title;
-  renderThreads(); saveThreads();
-
+  renderThreads();
+  saveThreads();
+  await syncBrain();
   const bubble = addMsg("assistant", "");
   bubble.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>';
   let out = "", think = "";
@@ -225,8 +400,8 @@ $("composer").onsubmit = async (e) => {
         try {
           const j = JSON.parse(d);
           const dl = j.choices?.[0]?.delta || {};
-          if (dl.content) { out += dl.content; }
-          else if (dl.reasoning_content) { think += dl.reasoning_content; }
+          if (dl.content) out += dl.content;
+          else if (dl.reasoning_content) think += dl.reasoning_content;
           const shown = out || (think ? "Thinking: " + think.slice(-220) : "");
           if (shown) { bubble.innerHTML = fmt(shown); scrollDown(); }
         } catch (_) {}
@@ -240,30 +415,38 @@ $("composer").onsubmit = async (e) => {
     bubble.innerHTML = fmt(out);
   }
   cur.msgs.push({ role: "assistant", content: out });
-  saveThreads(); syncThread(cur);
-  busy = false; $("send").disabled = false; $("input").focus();
+  cur.at = Date.now();
+  saveThreads();
+  await syncThread(cur);
+  busy = false;
+  $("send").disabled = false;
+  $("input").focus();
 };
 
-/* ---------- settings ---------- */
+/* Settings and boot. */
 $("openSettings").onclick = () => {
-  $("sKey").value = S.key; $("sBase").value = S.base; $("sGh").value = S.gh; $("sRepo").value = S.repo;
+  $("sKey").value = K.key;
+  $("sBase").value = S.base;
+  $("sGh").value = K.gh;
+  $("sRepo").value = S.repo;
   $("settings").showModal();
 };
 $("saveSettings").onclick = () => {
-  S.key = $("sKey").value.trim();
+  K.key = $("sKey").value.trim();
+  K.gh = $("sGh").value.trim();
   S.base = $("sBase").value.trim() || DEF.base;
-  S.gh = $("sGh").value.trim();
   S.repo = $("sRepo").value.trim() || DEF.repo;
-  save(); pullBrain(); syncBrain();
+  save();
+  saveKeys();
+  Promise.all([pullBrain(), syncBrain(), pullThreads()]);
 };
-
-/* ---------- boot ---------- */
 (function boot() {
   applyTheme();
   if (innerWidth < 760) document.body.classList.add("collapsed");
-  if (!threads.length) $("newChat").click(); else openThread(threads[0].id);
+  if (!threads.length) newChat(); else openThread(threads[0].id);
   pullBrain();
   syncBrain();
-  setInterval(syncBrain, 10 * 60 * 1000);
-  if (!S.key) setTimeout(() => $("openSettings").showModal(), 700);
+  pullThreads();
+  setInterval(() => { syncBrain(); pullThreads(); }, 120000);
+  if (!K.key) setTimeout(() => $("openSettings").showModal(), 700);
 })();
