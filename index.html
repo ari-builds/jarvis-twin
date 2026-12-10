@@ -59,11 +59,11 @@
 <dialog id="settings">
   <form method="dialog" class="sheet">
     <h2>Settings</h2>
-    <label>Model API key <input id="sKey" type="password" placeholder="nvapi-… or sk-…"></label>
-    <label>Model endpoint <input id="sBase" placeholder="https://integrate.api.nvidia.com/v1"></label>
-    <label>GitHub token (repo scope) <input id="sGh" type="password" placeholder="github_pat_…"></label>
+    <label>Model API key, direct endpoint only <input id="sKey" type="password" placeholder="Not needed with local proxy"></label>
+    <label>Model endpoint <input id="sBase" placeholder="http://127.0.0.1:8788/v1"></label>
+    <label>GitHub token, direct sync only <input id="sGh" type="password" placeholder="Not needed with local proxy"></label>
     <label>Brain repo <input id="sRepo" placeholder="ari-builds/jarvis-brain"></label>
-    <p class="note">Keys stay in this browser session. They are never written to the repo.</p>
+    <p class="note">The local proxy keeps keys on your machine. Direct keys are session-only and are never written to the repo.</p>
     <div class="row">
       <button value="cancel">Cancel</button>
       <button id="saveSettings" value="save" class="primary">Save</button>
