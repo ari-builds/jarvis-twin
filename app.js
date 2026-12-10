@@ -1,7 +1,8 @@
 // Jarvis Twin: chat on the user's model key, synced to the private brain repo.
 const LS = "jarvisTwin.v1";
 const SESSION = LS + ".session";
-const DEF = { base: "https://integrate.api.nvidia.com/v1", repo: "ari-builds/jarvis-brain", theme: "auto" };
+const LOCAL_PROXY = "http://127.0.0.1:8788";
+const DEF = { base: LOCAL_PROXY + "/v1", repo: "ari-builds/jarvis-brain", theme: "auto" };
 const BRAIN_FILES = ["README.md", "AGENTS.md", "PROJECTS.md", "TASKS.md", "LOG.md"];
 const MAX_DOC = 8000;
 const MAX_DOCS = 40000;
@@ -179,7 +180,8 @@ $("msgs").addEventListener("click", async (e) => {
 /* GitHub Contents API. The key is supplied by the user for this session only. */
 function ghUrl(path) {
   const clean = path.split("/").map(encodeURIComponent).join("/");
-  return "https://api.github.com/repos/" + S.repo + "/contents/" + clean;
+  const base = K.gh ? "https://api.github.com" : LOCAL_PROXY + "/github";
+  return base + "/repos/" + S.repo + "/contents/" + clean;
 }
 function encodeB64(s) {
   const bytes = new TextEncoder().encode(s);
@@ -194,14 +196,13 @@ function decodeB64(b64) {
   return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 }
 async function gh(path, opts = {}) {
-  if (!K.gh || !S.repo) return null;
+  if (!S.repo) return null;
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 20000);
+  const headers = { Accept: "application/vnd.github+json" };
+  if (K.gh) headers.Authorization = "Bearer " + K.gh;
   try {
-    const r = await fetch(ghUrl(path), Object.assign({
-      headers: { Authorization: "Bearer " + K.gh, Accept: "application/vnd.github+json" },
-      signal: ctl.signal
-    }, opts));
+    const r = await fetch(ghUrl(path), Object.assign({ headers, signal: ctl.signal }, opts));
     if (r.status === 404) return null;
     if (!r.ok) {
       const err = new Error("github " + r.status);
@@ -214,7 +215,7 @@ async function gh(path, opts = {}) {
   }
 }
 async function pushFile(path, obj, msg) {
-  if (!K.gh || !S.repo) return false;
+  if (!S.repo) return false;
   const body = { message: msg || "sync " + path, content: encodeB64(JSON.stringify(obj, null, 1)) };
   for (let attempt = 0; attempt < 3; attempt++) {
     const current = await gh(path).catch(() => null);
@@ -231,7 +232,7 @@ async function pushFile(path, obj, msg) {
   return false;
 }
 async function pullBrain() {
-  if (!K.gh || !S.repo) { $("syncState").textContent = "local only"; return; }
+  if (!S.repo) { $("syncState").textContent = "local only"; return; }
   try {
     const st = await gh("state.json");
     if (st && st.content) brain = JSON.parse(decodeB64(st.content));
@@ -241,7 +242,7 @@ async function pullBrain() {
   }
 }
 async function syncBrain() {
-  if (!K.gh || !S.repo) { $("brainState").textContent = "Brain not connected"; return; }
+  if (!S.repo) { $("brainState").textContent = "Brain not connected"; return; }
   try {
     const res = await Promise.all(BRAIN_FILES.map((f) => gh(f).catch(() => null)));
     const docs = {};
@@ -260,7 +261,8 @@ async function syncBrain() {
     $("brainState").textContent = "Brain not connected";
   }
 }
-function mergeThreads(remote) {
+function mergeThreads(remote, selectLatest = false) {
+  const wasEmpty = !cur || !cur.msgs.length;
   const byId = new Map(threads.map((t) => [t.id, t]));
   remote.forEach((r) => {
     const oldThread = byId.get(r.id);
@@ -271,12 +273,13 @@ function mergeThreads(remote) {
   });
   threads = Array.from(byId.values()).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 80);
   saveThreads();
-  if (cur) cur = threads.find((t) => t.id === cur.id) || threads[0] || null;
+  if (selectLatest && wasEmpty) cur = threads.find((t) => t.msgs.length) || threads[0] || null;
+  else if (cur) cur = threads.find((t) => t.id === cur.id) || threads[0] || null;
   renderThreads();
   renderMsgs();
 }
-async function pullThreads() {
-  if (!K.gh || !S.repo) return;
+async function pullThreads(selectLatest = false) {
+  if (!S.repo) return;
   try {
     const list = await gh("conversations");
     if (!Array.isArray(list)) { $("syncState").textContent = "no remote chats"; return; }
@@ -289,14 +292,14 @@ async function pullThreads() {
         if (t && t.id && Array.isArray(t.msgs)) remote.push(t);
       } catch (_) {}
     }));
-    mergeThreads(remote);
+    mergeThreads(remote, selectLatest);
     $("syncState").textContent = "synced " + clock();
   } catch (_) {
     $("syncState").textContent = "sync error";
   }
 }
 async function syncThread(t) {
-  if (!t || !t.msgs.length || !K.gh) return;
+  if (!t || !t.msgs.length) return;
   try {
     await pushFile("conversations/" + t.id + ".json", { id: t.id, title: t.title, at: t.at, msgs: t.msgs }, "chat " + t.title);
     $("syncState").textContent = "synced " + clock();
@@ -306,7 +309,7 @@ async function syncThread(t) {
 }
 $("syncBtn").onclick = async () => {
   $("syncState").textContent = "syncing";
-  await Promise.all([pullBrain(), syncBrain(), pullThreads()]);
+  await Promise.all([pullBrain(), syncBrain(), pullThreads(true)]);
 };
 
 /* Model request with a three second gap and one backoff for a 429 response. */
@@ -330,7 +333,8 @@ async function ask(history) {
     model: $("modelPick").value,
     messages: [{ role: "system", content: systemPrompt() }].concat(history),
     temperature: 0.4,
-    stream: true
+    stream: true,
+    max_tokens: 1600
   });
   const opts = {
     method: "POST",
@@ -365,7 +369,7 @@ $("composer").onsubmit = async (e) => {
   const text = $("input").value.trim();
   if (!text || busy) return;
   if (!cur) newChat();
-  if (!K.key) { $("openSettings").click(); return; }
+  if (!K.key && !S.base.startsWith(LOCAL_PROXY)) { $("openSettings").click(); return; }
   busy = true;
   $("send").disabled = true;
   $("input").value = "";
@@ -438,7 +442,7 @@ $("saveSettings").onclick = () => {
   S.repo = $("sRepo").value.trim() || DEF.repo;
   save();
   saveKeys();
-  Promise.all([pullBrain(), syncBrain(), pullThreads()]);
+  Promise.all([pullBrain(), syncBrain(), pullThreads(true)]);
 };
 (function boot() {
   applyTheme();
@@ -446,7 +450,7 @@ $("saveSettings").onclick = () => {
   if (!threads.length) newChat(); else openThread(threads[0].id);
   pullBrain();
   syncBrain();
-  pullThreads();
+  pullThreads(true);
   setInterval(() => { syncBrain(); pullThreads(); }, 120000);
-  if (!K.key) setTimeout(() => $("openSettings").showModal(), 700);
+  if (!K.key && !S.base.startsWith(LOCAL_PROXY)) setTimeout(() => $("openSettings").showModal(), 700);
 })();
